@@ -77,10 +77,13 @@
         </div>
         
         <div>
-            <h3>AI Phishing Generator</h3>
-            <input type="text" id="ai_prompt" placeholder="Enter phishing target or context">
-            <button onclick="generatePhishing()">Generate</button>
-            <pre id="ai_output">AI-generated content will appear here...</pre>
+            <h3>AI Attack Planner</h3>
+            <input type="text" id="target_description" placeholder="Describe the target (e.g., 'a small e-commerce website')">
+            <button onclick="planAttack()">Generate Attack Plan</button>
+            <h4>Generated Plan:</h4>
+            <div id="plan_output" style="border: 1px solid #00ff00; padding: 10px; background-color: #2a2a2a; min-height: 50px;">Plan will appear here...</div>
+            <h3>Plan Execution Output</h3>
+            <pre id="plan_execution_output">Execution results for each step will appear here...</pre>
         </div>
         
         <div>
@@ -106,19 +109,63 @@
             document.getElementById('output').textContent = result.output || result.error;
         }
 
-        async function generatePhishing() {
-            const prompt = document.getElementById('ai_prompt').value;
-            if (!prompt) {
-                alert('Please enter a prompt for AI');
+        async function planAttack() {
+            const targetDescription = document.getElementById('target_description').value;
+            if (!targetDescription) {
+                alert('Please describe the target for the AI planner.');
                 return;
             }
-            const response = await fetch('/ai_generate', {
+
+            const planOutputDiv = document.getElementById('plan_output');
+            planOutputDiv.textContent = 'Generating plan...';
+
+            const response = await fetch('/plan_attack', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({prompt: prompt})
+                body: JSON.stringify({target_description: targetDescription})
             });
+
             const result = await response.json();
-            document.getElementById('ai_output').textContent = result.response || result.error;
+
+            if (result.error) {
+                planOutputDiv.textContent = `Error: ${result.error}`;
+                return;
+            }
+
+            planOutputDiv.innerHTML = ''; // Clear previous content
+            result.plan.forEach((step, index) => {
+                const stepDiv = document.createElement('div');
+                stepDiv.innerHTML = `<strong>Step ${index + 1}: ${step.tool_name}</strong> - <em>${step.narrative}</em>`;
+                planOutputDiv.appendChild(stepDiv);
+            });
+
+            const executeButton = document.createElement('button');
+            executeButton.textContent = 'Execute Plan';
+            executeButton.onclick = () => executePlan(result.plan);
+            planOutputDiv.appendChild(executeButton);
+        }
+
+        async function executePlan(plan) {
+            const target = document.getElementById('target').value;
+            if (!target) {
+                alert('Please enter a target (URL or IP) to execute the plan against.');
+                return;
+            }
+            const executionOutput = document.getElementById('plan_execution_output');
+            executionOutput.textContent = 'Executing plan...';
+
+            for (const step of plan) {
+                executionOutput.textContent += `\n\nExecuting step: ${step.tool_name}...`;
+                const response = await fetch('/run_tool', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({tool_name: step.tool_name, target: target})
+                });
+                const result = await response.json();
+                const output = result.output || result.error;
+                executionOutput.textContent += `\n[${step.tool_name}] => ${output}`;
+            }
+            executionOutput.textContent += '\n\nPlan execution finished.';
         }
 
         async function viewLogs() {

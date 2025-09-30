@@ -1,61 +1,58 @@
 #!/usr/bin/env python3
-from flask import Flask, render_template, request, jsonify
 import os
 import subprocess
-import json
-from datetime import datetime
+from flask import Flask, render_template, request, jsonify
 
-app = Flask(__name__, static_folder='/opt/takeover_infinity/web_panel/static', template_folder='/opt/takeover_infinity/web_panel/templates')
+from config import Config
+from ai_planner import AIPlanner
 
-# Load configuration (e.g., API keys)
-def load_config():
-    config_path = '/opt/takeover_infinity/config/api_keys.conf'
-    config = {}
-    if os.path.exists(config_path):
-        with open(config_path, 'r') as f:
-            for line in f:
-                if '=' in line:
-                    key, value = line.strip().split('=', 1)
-                    config[key.strip()] = value.strip()
-    return config
+app = Flask(__name__, static_folder=Config.WEB_STATIC_DIR, template_folder=Config.WEB_TEMPLATE_DIR)
 
-# Get list of available tools from modules directory
 def get_tools_list():
-    modules_dir = '/opt/takeover_infinity/modules'
+    """Get a list of available tool scripts from the modules directory."""
     tools = []
-    if os.path.exists(modules_dir):
-        for filename in os.listdir(modules_dir):
+    if os.path.exists(Config.MODULE_DIR):
+        for filename in os.listdir(Config.MODULE_DIR):
             if filename.endswith('.py'):
                 tools.append(filename[:-3])  # Remove .py extension
     return sorted(tools)
 
 @app.route('/')
 def index():
+    """Render the main page with a list of available tools."""
     tools = get_tools_list()
     return render_template('index.html', tools=tools)
 
 @app.route('/run_tool', methods=['POST'])
 def run_tool():
+    """Execute a selected tool and return its output."""
     data = request.json
-    tool_name = data.get('tool_name', '')
-    target = data.get('target', '')
+    tool_name = data.get('tool_name')
+    target = data.get('target')
+
     if not tool_name or not target:
-        return jsonify({'error': 'Tool name and target are required'})
-    
-    log_file = '/opt/takeover_infinity/logs/operation.log'
+        return jsonify({'error': 'Tool name and target are required'}), 400
+
+    log_file = Config.OPERATION_LOG_FILE
+    tool_path = os.path.join(Config.MODULE_DIR, f"{tool_name}.py")
+
+    if not os.path.exists(tool_path):
+        return jsonify({'error': f'Tool not found: {tool_name}'}), 404
+
     try:
-        # Execute the tool script using subprocess
-        cmd = f"python3 /opt/takeover_infinity/modules/{tool_name}.py --target {target} --log {log_file}"
-        output = subprocess.check_output(cmd, shell=True, text=True)
+        cmd = f"python3 {tool_path} --target {target} --log {log_file}"
+        output = subprocess.check_output(cmd, shell=True, text=True, stderr=subprocess.STDOUT)
         return jsonify({'output': output})
     except subprocess.CalledProcessError as e:
-        return jsonify({'error': f"Execution failed: {str(e.output)}"})
+        error_message = f"Execution failed for {tool_name}:\n{e.output}"
+        return jsonify({'error': error_message}), 500
     except Exception as e:
-        return jsonify({'error': f"Unexpected error: {str(e)}"})
+        return jsonify({'error': f"An unexpected error occurred: {str(e)}"}), 500
 
 @app.route('/view_logs', methods=['GET'])
 def view_logs():
-    log_file = '/opt/takeover_infinity/logs/operation.log'
+    """Retrieve and display the contents of the operation log file."""
+    log_file = Config.OPERATION_LOG_FILE
     if os.path.exists(log_file):
         with open(log_file, 'r') as f:
             logs = f.read()
@@ -63,24 +60,24 @@ def view_logs():
     else:
         return jsonify({'logs': 'No logs available yet.'})
 
-@app.route('/ai_generate', methods=['POST'])
-def ai_generate():
+@app.route('/plan_attack', methods=['POST'])
+def plan_attack():
+    """Generate a simulated attack plan using the AI Planner."""
     data = request.json
-    prompt = data.get('prompt', '')
-    if not prompt:
-        return jsonify({'error': 'Prompt is required'})
-    config = load_config()
+    target_description = data.get('target_description')
+
+    if not target_description:
+        return jsonify({'error': 'Target description is required'}), 400
+
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=config['openai_api_key'])
-        completion = client.chat.completions.create(
-            model="gpt-3.5-turbo",
-            messages=[{"role": "user", "content": f"Generate a phishing email for {prompt}"}]
-        )
-        return jsonify({'response': completion.choices[0].message.content})
+        planner = AIPlanner()
+        plan = planner.generate_plan(target_description)
+        return jsonify(plan)
     except Exception as e:
-        return jsonify({'error': f"AI request failed: {str(e)}"})
+        app.logger.error(f"Error in AI planner: {str(e)}")
+        return jsonify({'error': f"An unexpected error occurred while generating the plan."}), 500
 
 if __name__ == '__main__':
-    app.run(host='127.0.0.1', port=8080, debug=True)
-
+    # This block is for local development testing only.
+    # In production, Gunicorn will be used as defined in the Procfile.
+    app.run(host='0.0.0.0', port=8080, debug=True)
